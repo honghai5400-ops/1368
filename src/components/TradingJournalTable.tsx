@@ -11,9 +11,10 @@ import {
   Trash2, 
   Edit, 
   X,
-  Check
+  Check,
+  RefreshCw
 } from 'lucide-react';
-import { Trade, TradeStatus } from '../types';
+import { Trade, TradeStatus, BingXConfig, TradingPlanConfig } from '../types';
 import { formatPrice } from '../utils/tradingUtils';
 
 interface TradingJournalTableProps {
@@ -21,6 +22,9 @@ interface TradingJournalTableProps {
   onUpdateTrade: (trade: Trade) => void;
   onDeleteTrade: (id: string) => void;
   onNavigateCalculator: () => void;
+  bingxConfig?: BingXConfig;
+  onImportTrades?: (trades: Trade[]) => void;
+  planConfig?: TradingPlanConfig;
 }
 
 export const TradingJournalTable: React.FC<TradingJournalTableProps> = ({
@@ -28,6 +32,9 @@ export const TradingJournalTable: React.FC<TradingJournalTableProps> = ({
   onUpdateTrade,
   onDeleteTrade,
   onNavigateCalculator,
+  bingxConfig,
+  onImportTrades,
+  planConfig,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
@@ -35,6 +42,7 @@ export const TradingJournalTable: React.FC<TradingJournalTableProps> = ({
   // Modal State for Closing Open Position
   const [closingTrade, setClosingTrade] = useState<Trade | null>(null);
   const [closeExitPrice, setCloseExitPrice] = useState<number | ''>('');
+  const [closePnl, setClosePnl] = useState<number | ''>('');
   const [closeMistakes, setCloseMistakes] = useState('Không');
   const [closeLessons, setCloseLessons] = useState('Tuân thủ kế hoạch');
 
@@ -42,6 +50,174 @@ export const TradingJournalTable: React.FC<TradingJournalTableProps> = ({
   const [editingTrade, setEditingTrade] = useState<Trade | null>(null);
 
   // Filtered Trades
+  const [syncing, setSyncing] = useState(false);
+
+  const handleQuickSyncBingX = async () => {
+    if (!bingxConfig || !bingxConfig.isConnected || !onImportTrades || !planConfig) {
+      alert('Vui lòng kết nối BingX API trước khi đồng bộ.');
+      return;
+    }
+
+    setSyncing(true);
+    let newTradesAdded = 0;
+    let updatedPositions = 0;
+    const importedList = [...trades];
+    let currentStt = trades.length > 0 ? Math.max(...trades.map((t) => t.stt)) : 0;
+    const existingIds = new Set(trades.map((t) => t.id));
+
+    try {
+      // 1. Sync Open Positions
+      const posRes = await fetch('/api/bingx/positions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          apiKey: bingxConfig.apiKey,
+          apiSecret: bingxConfig.apiSecret,
+          env: bingxConfig.env
+        }),
+      });
+      const posData = await posRes.json();
+      const positions = posData.positions || [];
+
+      positions.forEach((pos: any) => {
+        const coinSymbol = pos.symbol.replace('-USDT', '');
+        const side = pos.positionSide === 'SHORT' ? 'Short' : 'Long';
+        const tradeId = `bingx-live-${coinSymbol}-${side}`;
+        
+        const existingIndex = importedList.findIndex(t => (t.id === tradeId) || (t.status === 'Open' && t.coin === coinSymbol && t.type === side));
+
+        if (existingIndex >= 0) {
+          importedList[existingIndex] = {
+            ...importedList[existingIndex],
+            entry: pos.entryPrice,
+          };
+          updatedPositions++;
+        } else {
+          currentStt++;
+          const newTrade: Trade = {
+            id: tradeId,
+            stt: currentStt,
+            date: new Date().toLocaleDateString('vi-VN'),
+            time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+            coin: coinSymbol,
+            type: side,
+            margin: planConfig.maxMarginPerTrade || 5,
+            entry: pos.entryPrice,
+            stopLoss: 0,
+            takeProfit: 0,
+            status: 'Open',
+            reason: `Vị thế đang mở từ BingX`,
+            createdAt: Date.now(),
+          };
+          importedList.unshift(newTrade);
+          newTradesAdded++;
+          existingIds.add(tradeId);
+        }
+      });
+
+      // 2. Sync Closed Orders for top pairs
+      const symbolsToSync = ['BTC-USDT', 'ETH-USDT', 'SOL-USDT'];
+      
+      for (const symbol of symbolsToSync) {
+        const res = await fetch('/api/bingx/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            apiKey: bingxConfig.apiKey,
+            apiSecret: bingxConfig.apiSecret,
+            env: bingxConfig.env,
+            symbol,
+          }),
+        });
+        const data = await res.json();
+        const bingxOrders = data.orders || [];
+
+        bingxOrders.forEach((order: any) => {
+          const tradeId = `bingx-${order.orderId}`;
+          const isClosingOrder = 
+            (order.positionSide === 'LONG' && order.side === 'SELL') || 
+            (order.positionSide === 'SHORT' && order.side === 'BUY') ||
+            (order.profit !== undefined && order.profit !== 0);
+
+          if (!existingIds.has(tradeId) && order.status === 'FILLED' && isClosingOrder) {
+            const orderDate = new Date(order.time || order.updateTime || Date.now());
+            let pnl = parseFloat(order.profit || "0");
+            const hasRealProfit = order.profit !== undefined;
+            const executionPrice = parseFloat(order.avgPrice || order.price || "0");
+            const coinSymbol = (order.symbol || 'BTC').replace('-USDT', '');
+            const side = order.positionSide === 'SHORT' ? 'Short' : 'Long';
+            
+            const existingOpenIndex = importedList.findIndex(t => t.status === 'Open' && t.coin === coinSymbol && t.type === side);
+
+            if (!hasRealProfit && existingOpenIndex >= 0) {
+                const openTrade = importedList[existingOpenIndex];
+                if (openTrade.entry > 0 && openTrade.stopLoss > 0) {
+                    if (openTrade.type === 'Long') {
+                        const priceRisk = openTrade.entry - openTrade.stopLoss;
+                        const ratio = priceRisk !== 0 ? (executionPrice - openTrade.entry) / priceRisk : 0;
+                        pnl = openTrade.margin * ratio;
+                    } else {
+                        const priceRisk = openTrade.stopLoss - openTrade.entry;
+                        const ratio = priceRisk !== 0 ? (openTrade.entry - executionPrice) / priceRisk : 0;
+                        pnl = openTrade.margin * ratio;
+                    }
+                    pnl = Math.round(pnl * 100) / 100;
+                }
+            }
+
+            let status: 'Win' | 'Loss' | 'Breakeven' = 'Breakeven';
+            if (pnl > 0.05) status = 'Win';
+            else if (pnl < -0.05) status = 'Loss';
+  
+            if (existingOpenIndex >= 0) {
+              importedList[existingOpenIndex] = {
+                ...importedList[existingOpenIndex],
+                exitPrice: executionPrice,
+                pnl,
+                status,
+                reason: importedList[existingOpenIndex].reason + ' (Đã đóng tự động từ BingX)'
+              };
+              updatedPositions++;
+            } else {
+              currentStt += 1;
+              const newTrade: Trade = {
+                id: tradeId,
+                stt: currentStt,
+                date: orderDate.toLocaleDateString('vi-VN'),
+                time: orderDate.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+                coin: coinSymbol,
+                type: side,
+                margin: planConfig.maxMarginPerTrade || 5, 
+                entry: executionPrice, 
+                stopLoss: 0, 
+                takeProfit: 0, 
+                exitPrice: executionPrice,
+                pnl,
+                status,
+                reason: `Đồng bộ lệnh đóng từ BingX - Cần cập nhật Entry`,
+                createdAt: order.time || order.updateTime || Date.now(),
+              };
+              importedList.unshift(newTrade);
+              newTradesAdded += 1;
+              existingIds.add(tradeId);
+            }
+          }
+        });
+      }
+
+      if (newTradesAdded > 0 || updatedPositions > 0) {
+        onImportTrades(importedList);
+        alert(`Đã cập nhật ${updatedPositions} lệnh cũ và thêm ${newTradesAdded} lệnh mới từ BingX!`);
+      } else {
+        alert('Không có lệnh mới hoặc cập nhật nào từ BingX.');
+      }
+    } catch (err: any) {
+      alert(`Lỗi đồng bộ: ${err.message}`);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const filteredTrades = trades.filter((t) => {
     const matchesCoin = t.coin.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesStatus = statusFilter === 'ALL' || t.status === statusFilter;
@@ -58,17 +234,20 @@ export const TradingJournalTable: React.FC<TradingJournalTableProps> = ({
     const slNum = closingTrade.stopLoss;
 
     let pnl = 0;
-    if (closingTrade.type === 'Long') {
-      const priceRisk = entryNum - slNum;
-      const ratio = priceRisk !== 0 ? (exitNum - entryNum) / priceRisk : 0;
-      pnl = closingTrade.margin * ratio;
+    if (closePnl !== '') {
+        pnl = Number(closePnl);
     } else {
-      const priceRisk = slNum - entryNum;
-      const ratio = priceRisk !== 0 ? (entryNum - exitNum) / priceRisk : 0;
-      pnl = closingTrade.margin * ratio;
+        if (closingTrade.type === 'Long') {
+          const priceRisk = entryNum - slNum;
+          const ratio = priceRisk !== 0 ? (exitNum - entryNum) / priceRisk : 0;
+          pnl = closingTrade.margin * ratio;
+        } else {
+          const priceRisk = slNum - entryNum;
+          const ratio = priceRisk !== 0 ? (entryNum - exitNum) / priceRisk : 0;
+          pnl = closingTrade.margin * ratio;
+        }
+        pnl = Math.round(pnl * 100) / 100;
     }
-
-    pnl = Math.round(pnl * 100) / 100;
 
     let finalStatus: TradeStatus = 'Breakeven';
     if (pnl > 0.05) finalStatus = 'Win';
@@ -86,6 +265,7 @@ export const TradingJournalTable: React.FC<TradingJournalTableProps> = ({
     onUpdateTrade(updated);
     setClosingTrade(null);
     setCloseExitPrice('');
+    setClosePnl('');
   };
 
   // Handle save edit
@@ -109,13 +289,23 @@ export const TradingJournalTable: React.FC<TradingJournalTableProps> = ({
             </div>
           </div>
 
-          <button
-            onClick={onNavigateCalculator}
-            className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-md transition-all cursor-pointer"
-          >
-            <PlusCircle className="w-4 h-4" />
-            <span>Tạo Lệnh Mới</span>
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={handleQuickSyncBingX}
+              disabled={syncing}
+              className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-md transition-all cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+              <span>Đồng Bộ Từ BingX</span>
+            </button>
+            <button
+              onClick={onNavigateCalculator}
+              className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-md transition-all cursor-pointer"
+            >
+              <PlusCircle className="w-4 h-4" />
+              <span>Tạo Lệnh Mới</span>
+            </button>
+          </div>
         </div>
 
         {/* Filter Controls */}
@@ -253,6 +443,21 @@ export const TradingJournalTable: React.FC<TradingJournalTableProps> = ({
                             onClick={() => {
                               setClosingTrade(t);
                               setCloseExitPrice(t.takeProfit);
+                              // Auto calculate initial PnL
+                              if (t.takeProfit && t.entry && t.stopLoss) {
+                                  const exitNum = t.takeProfit;
+                                  let calcPnl = 0;
+                                  if (t.type === 'Long') {
+                                    const priceRisk = t.entry - t.stopLoss;
+                                    calcPnl = priceRisk !== 0 ? t.margin * ((exitNum - t.entry) / priceRisk) : 0;
+                                  } else {
+                                    const priceRisk = t.stopLoss - t.entry;
+                                    calcPnl = priceRisk !== 0 ? t.margin * ((t.entry - exitNum) / priceRisk) : 0;
+                                  }
+                                  setClosePnl(Math.round(calcPnl * 100) / 100);
+                              } else {
+                                  setClosePnl('');
+                              }
                             }}
                             className="bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold px-2 py-1 rounded shadow cursor-pointer whitespace-nowrap"
                           >
@@ -327,8 +532,37 @@ export const TradingJournalTable: React.FC<TradingJournalTableProps> = ({
                   type="number"
                   step="any"
                   value={closeExitPrice}
-                  onChange={(e) => setCloseExitPrice(e.target.value === '' ? '' : Number(e.target.value))}
+                  onChange={(e) => {
+                      const val = e.target.value === '' ? '' : Number(e.target.value);
+                      setCloseExitPrice(val);
+                      if (val !== '' && closingTrade) {
+                          let calcPnl = 0;
+                          const exitNum = val;
+                          const t = closingTrade;
+                          if (t.type === 'Long') {
+                            const priceRisk = t.entry - t.stopLoss;
+                            calcPnl = priceRisk !== 0 ? t.margin * ((exitNum - t.entry) / priceRisk) : 0;
+                          } else {
+                            const priceRisk = t.stopLoss - t.entry;
+                            calcPnl = priceRisk !== 0 ? t.margin * ((t.entry - exitNum) / priceRisk) : 0;
+                          }
+                          setClosePnl(Math.round(calcPnl * 100) / 100);
+                      }
+                  }}
                   placeholder="Giá thoát thực tế..."
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-sm text-white font-bold focus:outline-none focus:border-emerald-500"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-300 mb-1 font-semibold">Lợi Nhuận Thực Tế (PnL USDT)</label>
+                <input
+                  type="number"
+                  step="any"
+                  value={closePnl}
+                  onChange={(e) => setClosePnl(e.target.value === '' ? '' : Number(e.target.value))}
+                  placeholder="Ví dụ: 10.5 hoặc -5.0"
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-sm text-white font-bold focus:outline-none focus:border-emerald-500"
                   required
                 />

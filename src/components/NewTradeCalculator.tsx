@@ -174,7 +174,7 @@ export const NewTradeCalculator: React.FC<NewTradeCalculatorProps> = ({
             </div>
           </div>
           <div className="text-xs bg-slate-950/60 p-3 rounded-xl border border-rose-900/60 leading-relaxed text-slate-300">
-            Theo Quy tắc 4 & 7: Bạn phải dừng giao dịch lập tức trong phiên hôm nay để bảo vệ vốn 100 USDT. Tiếp tục vào lệnh lúc này là giao dịch trả thù (Revenge Trading).
+            Theo Quy tắc 4 & 7: Bạn phải dừng giao dịch lập tức trong phiên hôm nay để bảo vệ vốn {config.initialCapital} USDT. Tiếp tục vào lệnh lúc này là giao dịch trả thù (Revenge Trading).
           </div>
           <div className="flex justify-end pt-2">
             <button
@@ -307,7 +307,7 @@ export const NewTradeCalculator: React.FC<NewTradeCalculatorProps> = ({
               <div>
                 <label className="block text-xs text-emerald-400 mb-1 font-semibold flex items-center justify-between">
                   <span>Giá Chốt Lời (Take Profit)</span>
-                  <span className="text-[10px] text-emerald-500 font-normal">Min R:R 1:2</span>
+                  <span className="text-[10px] text-emerald-500 font-normal">Min R:R 1:{config.minRiskReward}</span>
                 </label>
                 <input
                   type="number"
@@ -520,11 +520,11 @@ export const NewTradeCalculator: React.FC<NewTradeCalculatorProps> = ({
               <div className="text-xs font-semibold">
                 {rrCalc.isRrValid ? (
                   <span className="text-emerald-400 flex items-center justify-center gap-1">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Đạt Tiêu Chuẩn (≥ 1:2)
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Đạt Tiêu Chuẩn (≥ 1:{config.minRiskReward})
                   </span>
                 ) : (
                   <span className="text-rose-400 flex items-center justify-center gap-1">
-                    <AlertTriangle className="w-3.5 h-3.5" /> Vi Phạm Quy Tắc R:R (&lt; 1:2)
+                    <AlertTriangle className="w-3.5 h-3.5" /> Vi Phạm Quy Tắc R:R (&lt; 1:{config.minRiskReward})
                   </span>
                 )}
               </div>
@@ -540,6 +540,15 @@ export const NewTradeCalculator: React.FC<NewTradeCalculatorProps> = ({
                 <span className="text-slate-400">Lợi nhuận kỳ vọng (TP):</span>
                 <span className="font-bold text-emerald-400">+{rrCalc.rewardUsdt} USDT</span>
               </div>
+              
+              <div className="flex justify-between items-center bg-emerald-950/40 p-2.5 rounded-xl border border-emerald-900/50">
+                <span className="text-emerald-400 font-semibold">Khối lượng vào lệnh (BingX):</span>
+                <div className="text-right">
+                  <div className="font-black text-emerald-300">{rrCalc.positionSizeCoin > 0 ? (rrCalc.positionSizeCoin).toFixed(4) : '0.00'} {coin}</div>
+                  <div className="text-[10px] text-emerald-500 font-bold">~ {rrCalc.positionValueUsdt > 0 ? (rrCalc.positionValueUsdt).toFixed(2) : '0.00'} USDT Giá Trị</div>
+                </div>
+              </div>
+
               <div className="flex justify-between items-center bg-slate-950 p-2.5 rounded-xl border border-slate-800">
                 <span className="text-slate-400">Khung giờ giao dịch:</span>
                 <span className={`font-semibold ${session.badgeClass} px-2 py-0.5 rounded text-[11px]`}>

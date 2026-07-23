@@ -1,4 +1,5 @@
 import React from 'react';
+import { useNavigate } from 'react-router-dom';
 import { 
   TrendingUp, 
   TrendingDown, 
@@ -13,20 +14,22 @@ import {
 } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { Trade, TradingPlanConfig, JournalSummaryStats } from '../types';
+import { useBingXData } from '../contexts/BingXContext';
 
 interface DashboardProps {
   stats: JournalSummaryStats;
   trades: Trade[];
   config: TradingPlanConfig;
-  onNavigate: (tab: string) => void;
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({
   stats,
   trades,
   config,
-  onNavigate,
 }) => {
+  const navigate = useNavigate();
+  const { balance, isConnected } = useBingXData();
+
   // Compute chart data for equity curve
   const chartData = React.useMemo(() => {
     let current = config.initialCapital;
@@ -70,7 +73,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <Target className="w-5 h-5 text-emerald-400" />
               <h2 className="text-lg font-bold text-white">Mục Tiêu Chu Kỳ Giao Dịch</h2>
               <span className="text-xs bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold px-2.5 py-0.5 rounded-full">
-                5% / Chu kỳ ({config.targetProfitUSDT} USDT)
+                {config.targetProfitPct}% / Chu kỳ ({config.targetProfitUSDT} USDT)
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-1">
@@ -80,14 +83,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
           <div className="flex items-center gap-3">
             <button
-              onClick={() => onNavigate('calculator')}
+              onClick={() => navigate('/calculator')}
               className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-md transition-all cursor-pointer"
             >
               <PlusCircle className="w-4 h-4" />
               <span>Thêm Lệnh Mới</span>
             </button>
             <button
-              onClick={() => onNavigate('journal')}
+              onClick={() => navigate('/journal')}
               className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold px-4 py-2 rounded-xl border border-slate-700 transition-all cursor-pointer"
             >
               <BookOpen className="w-4 h-4" />
@@ -119,7 +122,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           {stats.netProfit >= targetProfit && (
             <div className="text-xs text-emerald-400 font-medium flex items-center gap-1.5 pt-1">
               <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-              <span>Chúc mừng! Bạn đã hoàn thành xuất sắc mục tiêu 5% lợi nhuận chu kỳ! Có thể rút lãi hoặc bắt đầu chu kỳ mới.</span>
+              <span>Chúc mừng! Bạn đã hoàn thành xuất sắc mục tiêu {config.targetProfitPct}% lợi nhuận chu kỳ! Có thể rút lãi hoặc bắt đầu chu kỳ mới.</span>
             </div>
           )}
         </div>
@@ -146,6 +149,32 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </span>
           </div>
         </div>
+
+        {/* Live BingX Balance Card (New) */}
+        {isConnected && (
+          <div className="bg-gradient-to-br from-slate-900 to-slate-800 border border-cyan-900/50 rounded-2xl p-4 shadow-md flex flex-col justify-between relative group">
+            <div className="flex items-center justify-between text-slate-400 text-xs mb-2">
+              <span>Số dư Hợp đồng (Futures)</span>
+              <span className="flex h-2 w-2 relative cursor-help">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-500"></span>
+              </span>
+            </div>
+            
+            {/* Tooltip */}
+            <div className="absolute top-10 right-4 w-48 bg-slate-800 text-[10px] text-slate-300 p-2 rounded-lg shadow-xl border border-slate-700 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-10">
+              Đây là số dư trong tài khoản Hợp đồng Vĩnh viễn (Perpetual Futures) dùng để giao dịch, không bao gồm Tài khoản Quỹ hay Spot.
+            </div>
+
+            <div className="text-2xl font-bold text-white tracking-tight">
+              {balance.balance.toFixed(2)} <span className="text-xs font-normal text-slate-400">USDT</span>
+            </div>
+            <div className="flex items-center gap-1.5 text-xs font-semibold mt-2">
+              <span className="text-slate-400">Available:</span>
+              <span className="text-emerald-400">{balance.availableMargin.toFixed(2)}</span>
+            </div>
+          </div>
+        )}
 
         {/* Card 2: Lợi Nhuận Ròng */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-md flex flex-col justify-between">
@@ -212,11 +241,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
             <div className="flex justify-between text-xs">
               <span className="text-slate-400">Tỷ lệ Risk/Reward:</span>
-              <span className="font-semibold text-emerald-400">Tối thiểu 1:2</span>
+              <span className="font-semibold text-emerald-400">Tối thiểu 1:{config.minRiskReward}</span>
             </div>
           </div>
           <div className="text-[11px] text-slate-400 pt-2 border-t border-slate-800/80 mt-1">
-            Thua 2 lệnh liên tiếp = <strong className="text-amber-300">Dừng giao dịch</strong>
+            Thua {config.maxConsecutiveLosses} lệnh liên tiếp = <strong className="text-amber-300">Dừng giao dịch</strong>
           </div>
         </div>
       </div>

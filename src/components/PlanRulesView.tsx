@@ -26,7 +26,7 @@ export const PlanRulesView: React.FC<PlanRulesViewProps> = ({ config }) => {
           <h2 className="text-2xl font-bold text-white tracking-wide">KẾ HOẠCH GIAO DỊCH (PLAN TRADE)</h2>
         </div>
         <p className="text-sm text-slate-300 leading-relaxed max-w-3xl">
-          Bộ quy tắc tối thượng dành cho phong cách <strong>Scalping & Day Trading</strong> vốn <strong>100 USDT</strong>. Kỷ luật bảo vệ vốn là ưu tiên hàng đầu. Một ngày không có lệnh cũng là một ngày thành công nếu thị trường không có cơ hội tốt.
+          Bộ quy tắc tối thượng dành cho phong cách <strong>Scalping & Day Trading</strong> vốn <strong>{config.initialCapital} USDT</strong>. Kỷ luật bảo vệ vốn là ưu tiên hàng đầu. Một ngày không có lệnh cũng là một ngày thành công nếu thị trường không có cơ hội tốt.
         </p>
       </div>
 
@@ -94,17 +94,17 @@ export const PlanRulesView: React.FC<PlanRulesViewProps> = ({ config }) => {
             <div className="grid grid-cols-2 gap-2">
               <div className="bg-emerald-950/40 border border-emerald-800/50 p-2.5 rounded-xl text-center">
                 <div className="text-[11px] text-emerald-400 font-medium">Phiên Sáng</div>
-                <div className="font-bold text-sm text-emerald-200">09:00 – 11:00</div>
+                <div className="font-bold text-sm text-emerald-200">{config.morningSessionStart} – {config.morningSessionEnd}</div>
               </div>
               <div className="bg-teal-950/40 border border-teal-800/50 p-2.5 rounded-xl text-center">
                 <div className="text-[11px] text-teal-400 font-medium">Phiên Chiều</div>
-                <div className="font-bold text-sm text-teal-200">14:00 – 16:00</div>
+                <div className="font-bold text-sm text-teal-200">{config.afternoonSessionStart} – {config.afternoonSessionEnd}</div>
               </div>
             </div>
 
             <div className="text-[11px] text-rose-300 bg-rose-950/30 p-2.5 rounded-xl border border-rose-800/40 space-y-1">
-              <div>• <strong>Ngừng giao dịch:</strong> Sau 16:00 không mở lệnh mới.</div>
-              <div>• <strong>Hạn chót đóng lệnh:</strong> Trước 19:00 đóng toàn bộ vị thế, không giữ qua đêm.</div>
+              <div>• <strong>Ngừng giao dịch:</strong> Sau {config.stopTradingTime} không mở lệnh mới.</div>
+              <div>• <strong>Hạn chót đóng lệnh:</strong> Trước {config.mandatoryCloseTime} đóng toàn bộ vị thế, không giữ qua đêm.</div>
             </div>
           </div>
         </div>
@@ -124,11 +124,11 @@ export const PlanRulesView: React.FC<PlanRulesViewProps> = ({ config }) => {
             </li>
             <li className="flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-              <span><strong>Ký quỹ tối đa cho mỗi lệnh:</strong> 5 USDT.</span>
+              <span><strong>Ký quỹ tối đa cho mỗi lệnh:</strong> {config.maxMarginPerTrade} USDT.</span>
             </li>
             <li className="flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-              <span><strong>Không mở quá 2 lệnh cùng lúc.</strong></span>
+              <span><strong>Không mở quá {config.maxConcurrentTrades} lệnh cùng lúc.</strong></span>
             </li>
             <li className="flex items-start gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
@@ -151,11 +151,11 @@ export const PlanRulesView: React.FC<PlanRulesViewProps> = ({ config }) => {
             </li>
             <li className="flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-              <span><strong>Quy tắc 2 lệnh thua:</strong> Sau 2 lệnh thua liên tiếp PHẢI DỪNG giao dịch trong phiên.</span>
+              <span><strong>Quy tắc {config.maxConsecutiveLosses} lệnh thua:</strong> Sau {config.maxConsecutiveLosses} lệnh thua liên tiếp PHẢI DỪNG giao dịch trong phiên.</span>
             </li>
             <li className="flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-              <span><strong>Mức lỗ tối đa trong ngày:</strong> 3 – 5 USDT.</span>
+              <span><strong>Mức lỗ tối đa trong ngày:</strong> {config.maxDailyLossUSDT} USDT.</span>
             </li>
           </ul>
         </div>
@@ -212,13 +212,13 @@ export const PlanRulesView: React.FC<PlanRulesViewProps> = ({ config }) => {
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-md">
           <div className="flex items-center gap-2 mb-4 text-emerald-400 font-bold text-base border-b border-slate-800 pb-2">
             <TrendingUp className="w-5 h-5 text-teal-400" />
-            <span>6. Chốt Lời & Cắt Lỗ (R:R Tối Thiểu 1:2)</span>
+            <span>6. Chốt Lời & Cắt Lỗ (R:R Tối Thiểu 1:{config.minRiskReward})</span>
           </div>
           <div className="space-y-3 text-xs text-slate-300">
             <div className="bg-teal-950/40 border border-teal-800/60 p-3 rounded-xl">
-              <div className="font-bold text-teal-300 text-sm mb-1">Tỷ lệ Risk / Reward ≥ 1:2</div>
+              <div className="font-bold text-teal-300 text-sm mb-1">Tỷ lệ Risk / Reward ≥ 1:{config.minRiskReward}</div>
               <p className="text-slate-300 text-[11px]">
-                Ví dụ: Chấp nhận rủi ro 1 USDT thì lợi nhuận kỳ vọng phải từ 2 USDT trở lên.
+                Ví dụ: Chấp nhận rủi ro 1 USDT thì lợi nhuận kỳ vọng phải từ {config.minRiskReward} USDT trở lên.
               </p>
             </div>
 
@@ -266,19 +266,19 @@ export const PlanRulesView: React.FC<PlanRulesViewProps> = ({ config }) => {
             <tbody className="divide-y divide-slate-800/60 text-slate-200">
               <tr>
                 <td className="py-2 text-slate-400">Số lệnh tối đa mỗi ngày</td>
-                <td className="py-2 font-semibold text-right">3–5 lệnh</td>
+                <td className="py-2 font-semibold text-right">Tối đa {config.maxDailyTrades} lệnh</td>
               </tr>
               <tr>
                 <td className="py-2 text-slate-400">Số lệnh thua liên tiếp</td>
-                <td className="py-2 font-semibold text-right text-rose-400">Tối đa 2 lệnh</td>
+                <td className="py-2 font-semibold text-right text-rose-400">Tối đa {config.maxConsecutiveLosses} lệnh</td>
               </tr>
               <tr>
                 <td className="py-2 text-slate-400">Ký quỹ tối đa mỗi lệnh</td>
-                <td className="py-2 font-semibold text-right text-emerald-400">5 USDT</td>
+                <td className="py-2 font-semibold text-right text-emerald-400">{config.maxMarginPerTrade} USDT</td>
               </tr>
               <tr>
                 <td className="py-2 text-slate-400">Mức lỗ tối đa mỗi ngày</td>
-                <td className="py-2 font-semibold text-right text-rose-400">3–5 USDT</td>
+                <td className="py-2 font-semibold text-right text-rose-400">{config.maxDailyLossUSDT} USDT</td>
               </tr>
               <tr>
                 <td className="py-2 text-slate-400">Mục tiêu lợi nhuận mỗi ngày</td>
@@ -308,7 +308,7 @@ export const PlanRulesView: React.FC<PlanRulesViewProps> = ({ config }) => {
             <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-800">
               <span className="font-bold text-teal-400">Bước 2: Lập kế hoạch lệnh</span>
               <p className="text-slate-400 text-[11px] mt-0.5">
-                Xác định Long/Short → Giá vào → Đặt SL/TP → Kiểm tra tỷ lệ R:R ≥ 1:2.
+                Xác định Long/Short → Giá vào → Đặt SL/TP → Kiểm tra tỷ lệ R:R ≥ 1:{config.minRiskReward}.
               </p>
             </div>
             <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-800">
@@ -348,7 +348,7 @@ export const PlanRulesView: React.FC<PlanRulesViewProps> = ({ config }) => {
           </div>
           <div className="flex items-start gap-2 bg-slate-900/80 p-3 rounded-xl border border-slate-800">
             <span className="font-bold text-amber-400 text-sm">4.</span>
-            <span>Không phá vỡ giới hạn cắt lỗ trong ngày (3–5 USDT).</span>
+            <span>Không phá vỡ giới hạn cắt lỗ trong ngày ({config.maxDailyLossUSDT} USDT).</span>
           </div>
           <div className="flex items-start gap-2 bg-slate-900/80 p-3 rounded-xl border border-slate-800">
             <span className="font-bold text-amber-400 text-sm">5.</span>

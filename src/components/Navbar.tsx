@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { 
   BarChart3, 
   Calculator, 
@@ -16,8 +17,6 @@ import { getCurrentSessionStatus, getTodayDisciplineStatus } from '../utils/trad
 import { Trade, TradingPlanConfig, JournalSummaryStats, BingXConfig } from '../types';
 
 interface NavbarProps {
-  activeTab: string;
-  setActiveTab: (tab: string) => void;
   trades: Trade[];
   config: TradingPlanConfig;
   stats: JournalSummaryStats;
@@ -26,14 +25,13 @@ interface NavbarProps {
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
-  activeTab,
-  setActiveTab,
   trades,
   config,
   stats,
   currentTime,
   bingxConfig,
 }) => {
+  const location = useLocation();
   const session = getCurrentSessionStatus(config);
   const discipline = getTodayDisciplineStatus(trades, config);
 
@@ -143,52 +141,46 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* Navigation Tabs Bar */}
         <nav className="flex items-center gap-1 mt-3 overflow-x-auto pb-1 scrollbar-none border-t border-slate-800 pt-2">
           <NavButton
-            id="dashboard"
+            to="/"
             label="Tổng Quan"
             icon={<BarChart3 className="w-4 h-4" />}
-            activeTab={activeTab}
-            onClick={setActiveTab}
+            currentPath={location.pathname}
           />
           <NavButton
-            id="calculator"
+            to="/calculator"
             label="Tạo Lệnh & R:R"
             icon={<Calculator className="w-4 h-4" />}
-            activeTab={activeTab}
-            onClick={setActiveTab}
+            currentPath={location.pathname}
             badge={discipline.isBlocked ? 'Khóa' : undefined}
             badgeColor="bg-rose-500/20 text-rose-300 border-rose-500/30"
           />
           <NavButton
-            id="journal"
+            to="/journal"
             label="Nhật Ký Giao Dịch"
             icon={<BookOpen className="w-4 h-4" />}
-            activeTab={activeTab}
-            onClick={setActiveTab}
+            currentPath={location.pathname}
             badge={stats.openTrades > 0 ? `${stats.openTrades} mở` : undefined}
             badgeColor="bg-amber-500/20 text-amber-300 border-amber-500/30"
           />
           <NavButton
-            id="rules"
+            to="/rules"
             label="Quy Tắc Kế Hoạch"
             icon={<FileText className="w-4 h-4" />}
-            activeTab={activeTab}
-            onClick={setActiveTab}
+            currentPath={location.pathname}
           />
           <NavButton
-            id="bingx"
+            to="/bingx"
             label="Kết Nối BingX"
             icon={<Zap className="w-4 h-4 text-cyan-400" />}
-            activeTab={activeTab}
-            onClick={setActiveTab}
+            currentPath={location.pathname}
             badge={bingxConfig?.isConnected ? (bingxConfig.env === 'live' ? 'Live' : 'VST') : undefined}
             badgeColor="bg-cyan-500/20 text-cyan-300 border-cyan-500/30"
           />
           <NavButton
-            id="settings"
+            to="/settings"
             label="Cài Đặt & Backup"
             icon={<Settings className="w-4 h-4" />}
-            activeTab={activeTab}
-            onClick={setActiveTab}
+            currentPath={location.pathname}
           />
         </nav>
       </div>
@@ -197,29 +189,27 @@ export const Navbar: React.FC<NavbarProps> = ({
 };
 
 interface NavButtonProps {
-  id: string;
+  to: string;
   label: string;
   icon: React.ReactNode;
-  activeTab: string;
-  onClick: (id: string) => void;
+  currentPath: string;
   badge?: string;
   badgeColor?: string;
 }
 
 const NavButton: React.FC<NavButtonProps> = ({
-  id,
+  to,
   label,
   icon,
-  activeTab,
-  onClick,
+  currentPath,
   badge,
   badgeColor = 'bg-slate-700 text-slate-300',
 }) => {
-  const isActive = activeTab === id;
+  const isActive = currentPath === to || (to === '/' && currentPath === '/dashboard');
 
   return (
-    <button
-      onClick={() => onClick(id)}
+    <Link
+      to={to}
       className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all whitespace-nowrap cursor-pointer ${
         isActive
           ? 'bg-emerald-600 text-white shadow-sm font-semibold'
@@ -233,6 +223,6 @@ const NavButton: React.FC<NavButtonProps> = ({
           {badge}
         </span>
       )}
-    </button>
+    </Link>
   );
 };

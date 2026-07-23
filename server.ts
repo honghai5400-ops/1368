@@ -3,6 +3,8 @@ import path from "path";
 import crypto from "crypto";
 import { createServer as createViteServer } from "vite";
 import dotenv from "dotenv";
+import { Server } from "socket.io";
+import http from "http";
 
 dotenv.config();
 
@@ -60,7 +62,8 @@ async function fetchBingXApi(
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const server = http.createServer(app);
+  const io = new Server(server, { cors: { origin: "*" } });
 
   app.use(express.json());
 
@@ -85,7 +88,6 @@ async function startServer() {
         });
       }
 
-      // Call Swap V2 user balance as connection test
       const result = await fetchBingXApi(
         "/openApi/swap/v2/user/balance",
         "GET",
@@ -104,7 +106,6 @@ async function startServer() {
         });
       }
 
-      // Parse balance
       let usdtBalance = 0;
       let availableMargin = 0;
       const data = result.data;
@@ -140,211 +141,163 @@ async function startServer() {
     }
   });
 
-  // 2. Get BingX User Account Balance
-  app.post("/api/bingx/balance", async (req, res) => {
-    try {
-      const apiKey = req.body.apiKey || process.env.BINGX_API_KEY;
-      const apiSecret = req.body.apiSecret || process.env.BINGX_API_SECRET;
-      const env = req.body.env || process.env.BINGX_ENV || "vst";
-
-      if (!apiKey || !apiSecret) {
-        return res.status(400).json({
-          error: "Thiếu BingX API Key hoặc Secret.",
-        });
-      }
-
-      const result = await fetchBingXApi(
-        "/openApi/swap/v2/user/balance",
-        "GET",
-        {},
-        apiKey,
-        apiSecret,
-        env
-      );
-
-      if (result.code !== 0 && result.code !== "0") {
-        return res.status(400).json({
-          error: result.msg || `Lỗi BingX (code ${result.code})`,
-        });
-      }
-
-      let balance = 0;
-      let availableMargin = 0;
-      let usedMargin = 0;
-      let unrealizedProfit = 0;
-
-      const data = result.data;
-      if (data) {
-        if (data.balance) {
-          balance = parseFloat(data.balance.balance || "0");
-          availableMargin = parseFloat(data.balance.availableMargin || "0");
-          usedMargin = parseFloat(data.balance.usedMargin || "0");
-          unrealizedProfit = parseFloat(data.balance.unrealizedProfit || "0");
-        } else if (Array.isArray(data)) {
-          const usdt = data.find((a: any) => a.asset === "USDT" || a.currency === "USDT");
-          if (usdt) {
-            balance = parseFloat(usdt.balance || "0");
-            availableMargin = parseFloat(usdt.availableMargin || "0");
-            usedMargin = parseFloat(usdt.usedMargin || "0");
-            unrealizedProfit = parseFloat(usdt.unrealizedProfit || "0");
+      // 2. Fetch Orders History (Sync Orders)
+      app.post("/api/bingx/orders", async (req, res) => {
+        try {
+          const { apiKey, apiSecret, env, symbol } = req.body;
+          if (!apiKey || !apiSecret) {
+            return res.status(400).json({ error: "Missing API Key or Secret" });
           }
+
+          const params: any = {};
+          if (symbol) params.symbol = symbol;
+          
+          const result = await fetchBingXApi(
+            "/openApi/swap/v2/trade/allOrders",
+            "GET",
+            params,
+            apiKey,
+            apiSecret,
+            env
+          );
+
+          if (result.code !== 0 && result.code !== "0") {
+            return res.status(400).json({ error: result.msg || "Lỗi khi lấy dữ liệu lệnh" });
+          }
+
+          let orders = [];
+          if (result.data && Array.isArray(result.data.orders)) {
+            orders = result.data.orders;
+          } else if (Array.isArray(result.data)) {
+            orders = result.data;
+          }
+
+          return res.json({ success: true, orders });
+        } catch (error: any) {
+          console.error("BingX Orders Error:", error);
+          return res.status(500).json({ error: error.message || "Lỗi server khi lấy lịch sử lệnh" });
         }
-      }
-
-      return res.json({
-        balance,
-        availableMargin,
-        usedMargin,
-        unrealizedProfit,
-        currency: "USDT",
-        env,
       });
-    } catch (error: any) {
-      console.error("BingX Balance Error:", error);
-      return res.status(500).json({ error: error.message });
-    }
-  });
-
-  // 3. Get BingX Active Open Positions
-  app.post("/api/bingx/positions", async (req, res) => {
-    try {
-      const apiKey = req.body.apiKey || process.env.BINGX_API_KEY;
-      const apiSecret = req.body.apiSecret || process.env.BINGX_API_SECRET;
-      const env = req.body.env || process.env.BINGX_ENV || "vst";
-
-      if (!apiKey || !apiSecret) {
-        return res.status(400).json({ error: "Thiếu BingX API Key hoặc Secret." });
+      
+      // REST API routes left intact for manual operations if needed...
+  
+  // ==========================================
+  // REALTIME BACKGROUND WORKER VIA SOCKET.IO
+  // ==========================================
+  
+  // Global Ticker Worker (Public Data)
+  let globalTickerWorker: NodeJS.Timeout | null = null;
+  function startGlobalTickerWorker() {
+    if (globalTickerWorker) return;
+    globalTickerWorker = setInterval(async () => {
+      try {
+        if (io.engine.clientsCount === 0) return; // Only fetch if clients are connected
+        const url = "https://open-api.bingx.com/openApi/swap/v2/quote/ticker";
+        const response = await fetch(url, { headers: { "User-Agent": "PlanTrade/1.0" } });
+        const json = (await response.json()) as any;
+        if (json.code === 0 && Array.isArray(json.data)) {
+          const popularSymbols = ["BTC-USDT", "ETH-USDT", "SOL-USDT", "BNB-USDT", "XRP-USDT"];
+          const filtered = json.data
+            .filter((t: any) => popularSymbols.includes(t.symbol))
+            .map((t: any) => ({
+              symbol: t.symbol.replace("-USDT", ""),
+              lastPrice: parseFloat(t.lastPrice || "0"),
+              highPrice: parseFloat(t.highPrice || "0"),
+              lowPrice: parseFloat(t.lowPrice || "0"),
+              priceChangePercent: parseFloat(t.priceChangePercent || "0"),
+              volume: parseFloat(t.volume || "0"),
+            }));
+          io.emit("bingx_tickers", { tickers: filtered });
+        }
+      } catch (e) {
+        // Silently ignore ticker fetch errors
       }
+    }, 1000);
+  }
 
-      const result = await fetchBingXApi(
-        "/openApi/swap/v2/user/positions",
-        "GET",
-        {},
-        apiKey,
-        apiSecret,
-        env
-      );
+  startGlobalTickerWorker();
 
-      if (result.code !== 0 && result.code !== "0") {
-        return res.status(400).json({ error: result.msg || "Lỗi tải vị thế từ BingX" });
-      }
+  io.on("connection", (socket) => {
+    console.log("Client connected via WebSocket:", socket.id);
+    let userWorkerInterval: NodeJS.Timeout | null = null;
 
-      const rawPositions = Array.isArray(result.data) ? result.data : [];
-      const positions = rawPositions
-        .filter((p: any) => parseFloat(p.positionAmt || "0") !== 0)
-        .map((p: any) => ({
-          symbol: (p.symbol || "").replace("-USDT", "").replace("USDT", ""),
-          fullSymbol: p.symbol,
-          positionSide: (p.positionSide || "LONG").toUpperCase(),
-          positionAmt: Math.abs(parseFloat(p.positionAmt || "0")),
-          entryPrice: parseFloat(p.avgPrice || p.entryPrice || "0"),
-          markPrice: parseFloat(p.markPrice || "0"),
-          unrealizedProfit: parseFloat(p.unrealizedProfit || "0"),
-          leverage: parseInt(p.leverage || "1", 10),
-          margin: parseFloat(p.margin || "0"),
-          liquidationPrice: parseFloat(p.liquidationPrice || "0"),
-        }));
+    // Start private worker for this socket
+    socket.on("start_bingx_worker", (config: { apiKey: string; apiSecret: string; env: string }) => {
+      if (!config.apiKey || !config.apiSecret) return;
+      console.log(`Starting Private BingX Worker for ${socket.id} (Env: ${config.env})`);
+      
+      if (userWorkerInterval) clearInterval(userWorkerInterval);
 
-      return res.json({ positions, rawCount: rawPositions.length });
-    } catch (error: any) {
-      console.error("BingX Positions Error:", error);
-      return res.status(500).json({ error: error.message });
-    }
-  });
+      userWorkerInterval = setInterval(async () => {
+        try {
+          // Fetch Balance
+          const balanceResult = await fetchBingXApi("/openApi/swap/v2/user/balance", "GET", {}, config.apiKey, config.apiSecret, config.env);
+          if (balanceResult.code === 0 || balanceResult.code === "0") {
+            let balance = 0, availableMargin = 0, usedMargin = 0, unrealizedProfit = 0;
+            const data = balanceResult.data;
+            if (data) {
+              if (data.balance) {
+                balance = parseFloat(data.balance.balance || "0");
+                availableMargin = parseFloat(data.balance.availableMargin || "0");
+                usedMargin = parseFloat(data.balance.usedMargin || "0");
+                unrealizedProfit = parseFloat(data.balance.unrealizedProfit || "0");
+              } else if (Array.isArray(data)) {
+                const usdt = data.find((a: any) => a.asset === "USDT" || a.currency === "USDT");
+                if (usdt) {
+                  balance = parseFloat(usdt.balance || "0");
+                  availableMargin = parseFloat(usdt.availableMargin || "0");
+                  usedMargin = parseFloat(usdt.usedMargin || "0");
+                  unrealizedProfit = parseFloat(usdt.unrealizedProfit || "0");
+                }
+              }
+            }
+            socket.emit("bingx_balance", { balance, availableMargin, usedMargin, unrealizedProfit });
+          }
 
-  // 4. Get BingX Order / Trade History (for auto-syncing into journal)
-  app.post("/api/bingx/orders", async (req, res) => {
-    try {
-      const apiKey = req.body.apiKey || process.env.BINGX_API_KEY;
-      const apiSecret = req.body.apiSecret || process.env.BINGX_API_SECRET;
-      const env = req.body.env || process.env.BINGX_ENV || "vst";
-      const symbol = req.body.symbol || "BTC-USDT";
+          // Fetch Positions
+          const posResult = await fetchBingXApi("/openApi/swap/v2/user/positions", "GET", {}, config.apiKey, config.apiSecret, config.env);
+          if (posResult.code === 0 || posResult.code === "0") {
+            let rawPositions = [];
+            if (Array.isArray(posResult.data)) {
+              rawPositions = posResult.data;
+            } else if (posResult.data && Array.isArray(posResult.data.positions)) {
+              rawPositions = posResult.data.positions;
+            }
 
-      if (!apiKey || !apiSecret) {
-        return res.status(400).json({ error: "Thiếu BingX API Key hoặc Secret." });
-      }
+            const positions = rawPositions
+              .filter((p: any) => parseFloat(p.positionAmt || p.volume || "0") !== 0)
+              .map((p: any) => ({
+                symbol: (p.symbol || "").replace("-USDT", "").replace("USDT", ""),
+                fullSymbol: p.symbol,
+                positionSide: (p.positionSide || "LONG").toUpperCase(),
+                positionAmt: Math.abs(parseFloat(p.positionAmt || p.volume || "0")),
+                entryPrice: parseFloat(p.avgPrice || p.entryPrice || p.price || "0"),
+                markPrice: parseFloat(p.markPrice || "0"),
+                unrealizedProfit: parseFloat(p.unrealizedProfit || "0"),
+                leverage: parseInt(p.leverage || "1", 10),
+                margin: parseFloat(p.margin || p.initialMargin || p.positionInitialMargin || p.isolatedMargin || "0"),
+                liquidationPrice: parseFloat(p.liquidationPrice || "0"),
+              }));
+            socket.emit("bingx_positions", { positions });
+          } else {
+            console.error("BingX fetch positions error:", posResult);
+            socket.emit("bingx_error", { message: `Lỗi lấy vị thế: ${posResult.msg || JSON.stringify(posResult)}` });
+          }
+        } catch (e: any) {
+          socket.emit("bingx_error", { message: e.message });
+        }
+      }, 2000); // 2 second interval for private data polling
+    });
 
-      const result = await fetchBingXApi(
-        "/openApi/swap/v2/trade/allOrders",
-        "GET",
-        { symbol, limit: 20 },
-        apiKey,
-        apiSecret,
-        env
-      );
+    socket.on("stop_bingx_worker", () => {
+      console.log(`Stopping Private BingX Worker for ${socket.id}`);
+      if (userWorkerInterval) clearInterval(userWorkerInterval);
+    });
 
-      if (result.code !== 0 && result.code !== "0") {
-        return res.status(400).json({ error: result.msg || "Lỗi tải lịch sử lệnh từ BingX" });
-      }
-
-      const ordersData = Array.isArray(result.data?.orders)
-        ? result.data.orders
-        : Array.isArray(result.data)
-        ? result.data
-        : [];
-
-      const orders = ordersData.map((o: any) => ({
-        orderId: String(o.orderId),
-        symbol: (o.symbol || "").replace("-USDT", ""),
-        side: o.side,
-        positionSide: o.positionSide || (o.side === "BUY" ? "LONG" : "SHORT"),
-        price: parseFloat(o.price || "0"),
-        avgPrice: parseFloat(o.avgPrice || o.price || "0"),
-        executedQty: parseFloat(o.executedQty || o.origQty || "0"),
-        profit: parseFloat(o.profit || o.realizedProfit || "0"),
-        status: o.status,
-        time: o.time || o.updateTime || Date.now(),
-      }));
-
-      return res.json({ orders });
-    } catch (error: any) {
-      console.error("BingX Orders Error:", error);
-      return res.status(500).json({ error: error.message });
-    }
-  });
-
-  // 5. Get BingX Tickers (Live market price data)
-  app.get("/api/bingx/tickers", async (_req, res) => {
-    try {
-      // Tickers endpoint is public on BingX
-      const url = "https://open-api.bingx.com/openApi/swap/v2/quote/ticker";
-      const response = await fetch(url, { headers: { "User-Agent": "PlanTrade/1.0" } });
-      const json = (await response.json()) as any;
-
-      if (json.code === 0 && Array.isArray(json.data)) {
-        const popularSymbols = ["BTC-USDT", "ETH-USDT", "SOL-USDT", "BNB-USDT", "XRP-USDT"];
-        const filtered = json.data
-          .filter((t: any) => popularSymbols.includes(t.symbol))
-          .map((t: any) => ({
-            symbol: t.symbol.replace("-USDT", ""),
-            lastPrice: parseFloat(t.lastPrice || "0"),
-            highPrice: parseFloat(t.highPrice || "0"),
-            lowPrice: parseFloat(t.lowPrice || "0"),
-            priceChangePercent: parseFloat(t.priceChangePercent || "0"),
-            volume: parseFloat(t.volume || "0"),
-          }));
-
-        return res.json({ tickers: filtered });
-      }
-
-      // Fallback mock prices if BingX endpoint is temporarily throttled
-      return res.json({
-        tickers: [
-          { symbol: "BTC", lastPrice: 66420.5, highPrice: 67100, lowPrice: 65800, priceChangePercent: 1.45, volume: 45200 },
-          { symbol: "ETH", lastPrice: 3480.2, highPrice: 3550, lowPrice: 3410, priceChangePercent: -0.82, volume: 18200 },
-          { symbol: "SOL", lastPrice: 168.45, highPrice: 172, lowPrice: 161.5, priceChangePercent: 3.12, volume: 95000 },
-        ],
-      });
-    } catch (error: any) {
-      console.error("BingX Tickers Error:", error);
-      return res.json({
-        tickers: [
-          { symbol: "BTC", lastPrice: 66420.5, highPrice: 67100, lowPrice: 65800, priceChangePercent: 1.45, volume: 45200 },
-          { symbol: "ETH", lastPrice: 3480.2, highPrice: 3550, lowPrice: 3410, priceChangePercent: -0.82, volume: 18200 },
-          { symbol: "SOL", lastPrice: 168.45, highPrice: 172, lowPrice: 161.5, priceChangePercent: 3.12, volume: 95000 },
-        ],
-      });
-    }
+    socket.on("disconnect", () => {
+      console.log("Client disconnected:", socket.id);
+      if (userWorkerInterval) clearInterval(userWorkerInterval);
+    });
   });
 
   // Vite middleware setup
@@ -362,10 +315,11 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Server listening on http://0.0.0.0:${PORT}`);
+  const PORT = process.env.PORT || 5173;
+
+  server.listen(PORT, () => {
+    console.log(`Server listening on http://localhost:${PORT}`);
   });
 }
 
 startServer();
-

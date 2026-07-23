@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { Navbar } from './components/Navbar';
+import { Routes, Route, useNavigate } from 'react-router-dom';
+import { Layout } from './components/Layout';
 import { Dashboard } from './components/Dashboard';
 import { NewTradeCalculator } from './components/NewTradeCalculator';
 import { TradingJournalTable } from './components/TradingJournalTable';
@@ -9,13 +10,14 @@ import { BingXIntegration } from './components/BingXIntegration';
 import { DEFAULT_PLAN_CONFIG, INITIAL_TRADES } from './data/initialData';
 import { calculateSummaryStats } from './utils/tradingUtils';
 import { Trade, TradingPlanConfig, BingXConfig } from './types';
+import { BingXProvider } from './contexts/BingXContext';
 
 const TRADES_STORAGE_KEY = 'plantrade_trades_v2';
 const CONFIG_STORAGE_KEY = 'plantrade_config_v2';
 const BINGX_STORAGE_KEY = 'plantrade_bingx_v1';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<string>('dashboard');
+  const navigate = useNavigate();
 
   // Load Config from LocalStorage
   const [config, setConfig] = useState<TradingPlanConfig>(() => {
@@ -117,85 +119,18 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-emerald-500 selection:text-slate-950">
-      {/* Top Header Navigation */}
-      <Navbar
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        trades={trades}
-        config={config}
-        stats={stats}
-        currentTime={currentTime}
-        bingxConfig={bingxConfig}
-      />
-
-      {/* Main Content Body */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 md:p-8 space-y-6">
-        {activeTab === 'dashboard' && (
-          <Dashboard
-            stats={stats}
-            trades={trades}
-            config={config}
-            onNavigate={setActiveTab}
-          />
-        )}
-
-        {activeTab === 'calculator' && (
-          <NewTradeCalculator
-            config={config}
-            trades={trades}
-            onAddTrade={handleAddTrade}
-            onNavigateJournal={() => setActiveTab('journal')}
-          />
-        )}
-
-        {activeTab === 'journal' && (
-          <TradingJournalTable
-            trades={trades}
-            onUpdateTrade={handleUpdateTrade}
-            onDeleteTrade={handleDeleteTrade}
-            onNavigateCalculator={() => setActiveTab('calculator')}
-          />
-        )}
-
-        {activeTab === 'rules' && <PlanRulesView config={config} />}
-
-        {activeTab === 'bingx' && (
-          <BingXIntegration
-            config={bingxConfig}
-            onUpdateBingXConfig={setBingxConfig}
-            planConfig={config}
-            onUpdatePlanConfig={setConfig}
-            trades={trades}
-            onImportTrades={setTrades}
-          />
-        )}
-
-        {activeTab === 'settings' && (
-          <SettingsModal
-            config={config}
-            onUpdateConfig={setConfig}
-            trades={trades}
-            onResetData={handleResetData}
-            onImportData={handleImportData}
-            bingxConfig={bingxConfig}
-            onUpdateBingXConfig={setBingxConfig}
-          />
-        )}
-      </main>
-
-      {/* Footer */}
-      <footer className="bg-slate-900/80 border-t border-slate-800/80 py-4 px-6 text-center text-xs text-slate-500 mt-8">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
-          <div>
-            <strong>PLAN TRADE Scalp 100 USDT</strong> • Kỷ luật kỷ nguyên mới
-          </div>
-          <div>
-            Một ngày không có lệnh cũng là một ngày giao dịch thành công nếu thị trường không có cơ hội tốt.
-          </div>
-        </div>
-      </footer>
-    </div>
+    <BingXProvider config={bingxConfig}>
+      <Routes>
+        <Route element={<Layout trades={trades} config={config} stats={stats} currentTime={currentTime} bingxConfig={bingxConfig} />}>
+          <Route path="/" element={<Dashboard stats={stats} trades={trades} config={config} />} />
+          <Route path="/calculator" element={<NewTradeCalculator config={config} trades={trades} onAddTrade={handleAddTrade} onNavigateJournal={() => navigate('/journal')} />} />
+          <Route path="/journal" element={<TradingJournalTable trades={trades} onUpdateTrade={handleUpdateTrade} onDeleteTrade={handleDeleteTrade} onNavigateCalculator={() => navigate('/calculator')} bingxConfig={bingxConfig} onImportTrades={setTrades} planConfig={config} />} />
+          <Route path="/rules" element={<PlanRulesView config={config} />} />
+          <Route path="/bingx" element={<BingXIntegration config={bingxConfig} onUpdateBingXConfig={setBingxConfig} planConfig={config} onUpdatePlanConfig={setConfig} trades={trades} onImportTrades={setTrades} />} />
+          <Route path="/settings" element={<SettingsModal config={config} onUpdateConfig={setConfig} trades={trades} onResetData={handleResetData} onImportData={handleImportData} bingxConfig={bingxConfig} onUpdateBingXConfig={setBingxConfig} />} />
+        </Route>
+      </Routes>
+    </BingXProvider>
   );
 }
 

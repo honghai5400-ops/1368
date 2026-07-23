@@ -54,6 +54,8 @@ export interface RiskRewardCalc {
   isRrValid: boolean; // >= minRr
   estimatedPnlWin: number;
   estimatedPnlLoss: number;
+  positionSizeCoin: number;
+  positionValueUsdt: number;
 }
 
 export function calculateRiskReward(
@@ -65,7 +67,7 @@ export function calculateRiskReward(
   minRr = 2
 ): RiskRewardCalc {
   if (!entry || !stopLoss || !takeProfit || entry <= 0 || stopLoss <= 0 || takeProfit <= 0 || margin <= 0) {
-    return { riskUsdt: 0, rewardUsdt: 0, rrRatio: 0, isRrValid: false, estimatedPnlWin: 0, estimatedPnlLoss: 0 };
+    return { riskUsdt: 0, rewardUsdt: 0, rrRatio: 0, isRrValid: false, estimatedPnlWin: 0, estimatedPnlLoss: 0, positionSizeCoin: 0, positionValueUsdt: 0 };
   }
 
   let priceRisk = 0;
@@ -80,15 +82,15 @@ export function calculateRiskReward(
   }
 
   if (priceRisk <= 0) {
-    return { riskUsdt: 0, rewardUsdt: 0, rrRatio: 0, isRrValid: false, estimatedPnlWin: 0, estimatedPnlLoss: 0 };
+    return { riskUsdt: 0, rewardUsdt: 0, rrRatio: 0, isRrValid: false, estimatedPnlWin: 0, estimatedPnlLoss: 0, positionSizeCoin: 0, positionValueUsdt: 0 };
   }
 
   const rrRatio = priceReward / priceRisk;
 
-  // Assume margin represents maximum risk or risk calculated by percentage movement relative to entry
-  // In crypto futures, if margin is 5 USDT, risk in USDT depends on leverage/position size.
-  // If user risks their 5 USDT margin on SL, or proportional risk:
-  // Let's calculate proportional return based on margin & price movement ratio:
+  // Calculate required position size to match the exactly risked margin
+  const positionSizeCoin = margin / priceRisk;
+  const positionValueUsdt = positionSizeCoin * entry;
+
   const riskUsdt = margin;
   const rewardUsdt = margin * rrRatio;
 
@@ -98,7 +100,9 @@ export function calculateRiskReward(
     rrRatio: Math.round(rrRatio * 100) / 100,
     isRrValid: rrRatio >= minRr,
     estimatedPnlWin: Math.round(rewardUsdt * 100) / 100,
-    estimatedPnlLoss: Math.round(-riskUsdt * 100) / 100,
+    estimatedPnlLoss: -Math.round(riskUsdt * 100) / 100,
+    positionSizeCoin: positionSizeCoin,
+    positionValueUsdt: positionValueUsdt,
   };
 }
 

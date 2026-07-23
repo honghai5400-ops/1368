@@ -25,6 +25,7 @@ import {
   Trade, 
   TradingPlanConfig 
 } from '../types';
+import { useBingXData } from '../contexts/BingXContext';
 
 interface BingXIntegrationProps {
   config: BingXConfig;
@@ -51,9 +52,7 @@ export const BingXIntegration: React.FC<BingXIntegrationProps> = ({
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
 
-  const [balance, setBalance] = useState<BingXAccountBalance | null>(null);
-  const [positions, setPositions] = useState<BingXPosition[]>([]);
-  const [tickers, setTickers] = useState<BingXTicker[]>([]);
+  const { tickers, balance, positions, isConnected: socketConnected, error: socketError } = useBingXData();
   const [loadingData, setLoadingData] = useState(false);
   const [syncingOrders, setSyncingOrders] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
@@ -77,71 +76,6 @@ export const BingXIntegration: React.FC<BingXIntegrationProps> = ({
     onUpdateBingXConfig(updatedConfig);
     setJustSavedLocal(true);
     setTimeout(() => setJustSavedLocal(false), 2500);
-  };
-
-  // Load Tickers on mount
-  useEffect(() => {
-    fetchTickers();
-    const interval = setInterval(fetchTickers, 10000);
-    return () => clearInterval(interval);
-  }, []);
-
-  // Fetch account data if connected
-  useEffect(() => {
-    if (config.isConnected && config.apiKey && config.apiSecret) {
-      fetchAccountData();
-    }
-  }, [config.isConnected, config.apiKey, config.apiSecret, config.env]);
-
-  const fetchTickers = async () => {
-    try {
-      const res = await fetch('/api/bingx/tickers');
-      const data = await res.json();
-      if (data.tickers) {
-        setTickers(data.tickers);
-      }
-    } catch (err) {
-      console.error('Lỗi khi tải giá BingX:', err);
-    }
-  };
-
-  const fetchAccountData = async () => {
-    setLoadingData(true);
-    try {
-      // Balance
-      const balRes = await fetch('/api/bingx/balance', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          apiKey: config.apiKey,
-          apiSecret: config.apiSecret,
-          env: config.env,
-        }),
-      });
-      const balData = await balRes.json();
-      if (!balData.error) {
-        setBalance(balData);
-      }
-
-      // Positions
-      const posRes = await fetch('/api/bingx/positions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          apiKey: config.apiKey,
-          apiSecret: config.apiSecret,
-          env: config.env,
-        }),
-      });
-      const posData = await posRes.json();
-      if (!posData.error && posData.positions) {
-        setPositions(posData.positions);
-      }
-    } catch (err) {
-      console.error('Lỗi khi nạp dữ liệu tài khoản BingX:', err);
-    } finally {
-      setLoadingData(false);
-    }
   };
 
   const handleTestConnection = async (e: React.FormEvent) => {
@@ -179,15 +113,6 @@ export const BingXIntegration: React.FC<BingXIntegrationProps> = ({
           lastSyncTime: new Date().toLocaleTimeString('vi-VN'),
         };
         onUpdateBingXConfig(updatedConfig);
-        if (data.account) {
-          setBalance({
-            balance: data.account.balance,
-            availableMargin: data.account.availableMargin,
-            usedMargin: 0,
-            unrealizedProfit: 0,
-            currency: 'USDT',
-          });
-        }
       } else {
         setTestResult({
           success: false,
@@ -213,8 +138,6 @@ export const BingXIntegration: React.FC<BingXIntegrationProps> = ({
     });
     setApiKey('');
     setApiSecret('');
-    setBalance(null);
-    setPositions([]);
     setTestResult(null);
   };
 
@@ -273,37 +196,82 @@ export const BingXIntegration: React.FC<BingXIntegrationProps> = ({
 
       bingxOrders.forEach((order: any) => {
         const tradeId = `bingx-${order.orderId}`;
-        if (!existingIds.has(tradeId) && (order.status === 'FILLED' || order.status === 'SUCCESS' || order.profit !== undefined)) {
+        
+        // We only want to sync closed trades into the journal.
+        // A closing order will typically have a non-zero realized profit or specific side combinations.
+        const isClosingOrder = 
+          (order.positionSide === 'LONG' && order.side === 'SELL') || 
+          (order.positionSide === 'SHORT' && order.side === 'BUY') ||
+          (order.profit !== undefined && order.profit !== 0);
+
+        if (!existingIds.has(tradeId) && order.status === 'FILLED' && isClosingOrder) {
           currentStt += 1;
-          const orderDate = new Date(order.time || Date.now());
+          const orderDate = new Date(order.time || order.updateTime || Date.now());
           const dateStr = orderDate.toLocaleDateString('vi-VN');
           const timeStr = orderDate.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
 
-          const pnl = order.profit || 0;
+          let pnl = parseFloat(order.profit || "0");
+          const hasRealProfit = order.profit !== undefined;
+          const executionPrice = parseFloat(order.avgPrice || order.price || "0");
+          const coinSymbol = (order.symbol || 'BTC').replace('-USDT', '');
+          const side = order.positionSide === 'SHORT' ? 'Short' : 'Long';
+          
+          // Try to find an existing Open trade in the journal to close it automatically
+          const existingOpenIndex = importedList.findIndex(t => t.status === 'Open' && t.coin === coinSymbol && t.type === side);
+          
+          // If API didn't return profit, and we have an existing open trade, we can estimate PnL
+          if (!hasRealProfit && existingOpenIndex >= 0) {
+              const openTrade = importedList[existingOpenIndex];
+              if (openTrade.entry > 0 && openTrade.stopLoss > 0) {
+                  if (openTrade.type === 'Long') {
+                      const priceRisk = openTrade.entry - openTrade.stopLoss;
+                      const ratio = priceRisk !== 0 ? (executionPrice - openTrade.entry) / priceRisk : 0;
+                      pnl = openTrade.margin * ratio;
+                  } else {
+                      const priceRisk = openTrade.stopLoss - openTrade.entry;
+                      const ratio = priceRisk !== 0 ? (openTrade.entry - executionPrice) / priceRisk : 0;
+                      pnl = openTrade.margin * ratio;
+                  }
+                  pnl = Math.round(pnl * 100) / 100;
+              }
+          }
+
           let status: 'Win' | 'Loss' | 'Breakeven' = 'Breakeven';
-          if (pnl > 0.01) status = 'Win';
-          else if (pnl < -0.01) status = 'Loss';
+          if (pnl > 0.05) status = 'Win';
+          else if (pnl < -0.05) status = 'Loss';
 
-          const newTrade: Trade = {
-            id: tradeId,
-            stt: currentStt,
-            date: dateStr,
-            time: timeStr,
-            coin: order.symbol || 'BTC',
-            type: order.positionSide === 'SHORT' ? 'Short' : 'Long',
-            margin: planConfig.maxMarginPerTrade,
-            entry: order.avgPrice || order.price || 0,
-            stopLoss: order.price ? order.price * 0.99 : 0,
-            takeProfit: order.price ? order.price * 1.02 : 0,
-            exitPrice: order.avgPrice || order.price,
-            pnl,
-            status,
-            reason: `Đồng bộ tự động từ BingX API (${config.env === 'vst' ? 'VST Demo' : 'Live'})`,
-            createdAt: order.time || Date.now(),
-          };
+          if (existingOpenIndex >= 0) {
+            importedList[existingOpenIndex] = {
+              ...importedList[existingOpenIndex],
+              exitPrice: executionPrice,
+              pnl,
+              status,
+              reason: importedList[existingOpenIndex].reason + ' (Đã đóng tự động từ BingX)'
+            };
+            newTradesAdded += 1;
+          } else if (!existingIds.has(tradeId)) {
+            currentStt += 1;
+            const newTrade: Trade = {
+              id: tradeId,
+              stt: currentStt,
+              date: dateStr,
+              time: timeStr,
+              coin: coinSymbol,
+              type: side,
+              margin: planConfig.maxMarginPerTrade || 5, 
+              entry: executionPrice, // Cannot fetch original entry from order history easily, needs manual edit
+              stopLoss: 0, // Should be manually filled
+              takeProfit: 0, // Should be manually filled
+              exitPrice: executionPrice,
+              pnl,
+              status,
+              reason: `Đồng bộ lệnh đóng từ BingX - Cần cập nhật Entry`,
+              createdAt: order.time || order.updateTime || Date.now(),
+            };
 
-          importedList.unshift(newTrade);
-          newTradesAdded += 1;
+            importedList.unshift(newTrade);
+            newTradesAdded += 1;
+          }
         }
       });
 
@@ -317,6 +285,103 @@ export const BingXIntegration: React.FC<BingXIntegrationProps> = ({
       setSyncMsg(`Lỗi kết nối: ${err.message}`);
     } finally {
       setSyncingOrders(false);
+    }
+  };
+
+  const handleSyncSinglePosition = (pos: BingXPosition) => {
+    const importedList = [...trades];
+    let currentStt = trades.length > 0 ? Math.max(...trades.map((t) => t.stt)) : 0;
+    const coinSymbol = pos.symbol.replace('-USDT', '');
+    const side = pos.positionSide === 'SHORT' ? 'Short' : 'Long';
+    const tradeId = `bingx-live-${coinSymbol}-${side}`;
+    
+    const existingIndex = importedList.findIndex(t => (t.id === tradeId) || (t.status === 'Open' && t.coin === coinSymbol && t.type === side));
+
+    if (existingIndex >= 0) {
+      importedList[existingIndex] = {
+        ...importedList[existingIndex],
+        entry: pos.entryPrice,
+      };
+      setSyncMsg(`Đã cập nhật Entry cho vị thế ${side} ${coinSymbol}`);
+    } else {
+      currentStt++;
+      const newTrade: Trade = {
+        id: tradeId,
+        stt: currentStt,
+        date: new Date().toLocaleDateString('vi-VN'),
+        time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+        coin: coinSymbol,
+        type: side,
+        margin: planConfig.maxMarginPerTrade || 5,
+        entry: pos.entryPrice,
+        stopLoss: 0,
+        takeProfit: 0,
+        status: 'Open',
+        reason: 'Đồng bộ Vị thế Live từ BingX',
+        createdAt: Date.now(),
+      };
+      importedList.unshift(newTrade);
+      setSyncMsg(`Đã thêm vị thế ${side} ${coinSymbol} vào Sổ Nhật Ký`);
+    }
+    
+    onImportTrades(importedList);
+    // Clear message after 3 seconds
+    setTimeout(() => setSyncMsg(null), 3000);
+  };
+
+  const handleSyncOpenPositions = () => {
+    if (positions.length === 0) {
+      setSyncMsg('Không có vị thế nào đang mở trên BingX để đồng bộ.');
+      return;
+    }
+
+    const importedList = [...trades];
+    let newPositionsAdded = 0;
+    let updatedPositions = 0;
+    let currentStt = trades.length > 0 ? Math.max(...trades.map((t) => t.stt)) : 0;
+
+    positions.forEach((pos) => {
+      const coinSymbol = pos.symbol.replace('-USDT', '');
+      const side = pos.positionSide === 'SHORT' ? 'Short' : 'Long';
+      const tradeId = `bingx-live-${coinSymbol}-${side}`;
+      
+      const existingIndex = importedList.findIndex(t => (t.id === tradeId) || (t.status === 'Open' && t.coin === coinSymbol && t.type === side));
+
+      if (existingIndex >= 0) {
+        // Update existing open position - DO NOT overwrite user's margin/SL/TP
+        importedList[existingIndex] = {
+          ...importedList[existingIndex],
+          entry: pos.entryPrice,
+        };
+        updatedPositions++;
+      } else {
+        // Add new open position
+        currentStt++;
+        const newTrade: Trade = {
+          id: tradeId,
+          stt: currentStt,
+          date: new Date().toLocaleDateString('vi-VN'),
+          time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+          coin: coinSymbol,
+          type: side,
+          margin: planConfig.maxMarginPerTrade || 5,
+          entry: pos.entryPrice,
+          stopLoss: 0,
+          takeProfit: 0,
+          status: 'Open',
+          reason: 'Đồng bộ Vị thế Live từ BingX',
+          createdAt: Date.now(),
+        };
+        importedList.unshift(newTrade);
+        newPositionsAdded++;
+      }
+    });
+
+    if (newPositionsAdded > 0 || updatedPositions > 0) {
+      onImportTrades(importedList);
+      setSyncMsg(`Đã thêm ${newPositionsAdded} và cập nhật ${updatedPositions} vị thế mở vào Nhật Ký!`);
+    } else {
+      setSyncMsg('Tất cả vị thế mở đã có trong Nhật Ký.');
     }
   };
 
@@ -351,14 +416,7 @@ export const BingXIntegration: React.FC<BingXIntegrationProps> = ({
 
         {config.isConnected && (
           <div className="flex items-center gap-2">
-            <button
-              onClick={fetchAccountData}
-              disabled={loadingData}
-              className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
-              <span>Làm mới số dư</span>
-            </button>
+            {/* realtime updates don't need manual refresh, removed refresh btn */}
             <button
               onClick={handleDisconnect}
               className="px-3 py-2 bg-rose-950/60 hover:bg-rose-900 text-xs font-medium text-rose-300 border border-rose-800/50 rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
@@ -646,9 +704,11 @@ export const BingXIntegration: React.FC<BingXIntegrationProps> = ({
                       <th className="py-2 px-3">Coin</th>
                       <th className="py-2 px-3">Phe</th>
                       <th className="py-2 px-3">Đòn Bẩy</th>
+                      <th className="py-2 px-3">Ký Quỹ / Khối Lượng</th>
                       <th className="py-2 px-3">Giá Vào (Entry)</th>
                       <th className="py-2 px-3">Giá Hiện Tại</th>
                       <th className="py-2 px-3 text-right">PnL Chưa Thực Hiện</th>
+                      <th className="py-2 px-3 text-center">Thao Tác</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 font-mono">
@@ -667,10 +727,21 @@ export const BingXIntegration: React.FC<BingXIntegrationProps> = ({
                           </span>
                         </td>
                         <td className="py-2.5 px-3 text-slate-300 font-semibold">{pos.leverage}x</td>
+                        <td className="py-2.5 px-3 text-slate-200">
+                          {pos.margin > 0 ? `${pos.margin.toFixed(2)} USDT` : `${pos.positionAmt} ${pos.symbol}`}
+                        </td>
                         <td className="py-2.5 px-3 text-slate-200">${pos.entryPrice.toLocaleString()}</td>
                         <td className="py-2.5 px-3 text-slate-200">${pos.markPrice.toLocaleString()}</td>
                         <td className={`py-2.5 px-3 text-right font-bold ${pos.unrealizedProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                           {pos.unrealizedProfit >= 0 ? '+' : ''}{pos.unrealizedProfit.toFixed(2)} USDT
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          <button
+                            onClick={() => handleSyncSinglePosition(pos)}
+                            className="bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-400 border border-emerald-500/30 px-2 py-1 rounded shadow cursor-pointer text-[10px] font-bold"
+                          >
+                            Thêm vào Sổ
+                          </button>
                         </td>
                       </tr>
                     ))}
@@ -699,6 +770,15 @@ export const BingXIntegration: React.FC<BingXIntegrationProps> = ({
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
+                onClick={handleSyncOpenPositions}
+                disabled={positions.length === 0}
+                className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold rounded-xl text-xs shadow transition-all cursor-pointer flex items-center gap-2"
+              >
+                <Layers className="w-4 h-4" />
+                <span>Đồng Bộ {positions.length} Vị Thế Đang Mở</span>
+              </button>
+
+              <button
                 onClick={() => handleSyncOrdersFromBingX('BTC-USDT')}
                 disabled={syncingOrders || !config.isConnected}
                 className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold rounded-xl text-xs shadow transition-all cursor-pointer flex items-center gap-2"
@@ -708,7 +788,7 @@ export const BingXIntegration: React.FC<BingXIntegrationProps> = ({
                 ) : (
                   <Download className="w-4 h-4" />
                 )}
-                <span>Đồng Bộ Lệnh BTC-USDT</span>
+                <span>Lấy Lịch sử Lệnh BTC</span>
               </button>
 
               <button
@@ -716,7 +796,7 @@ export const BingXIntegration: React.FC<BingXIntegrationProps> = ({
                 disabled={syncingOrders || !config.isConnected}
                 className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50 text-slate-200 font-bold rounded-xl text-xs shadow transition-all cursor-pointer flex items-center gap-2"
               >
-                <span>Đồng Bộ Lệnh SOL-USDT</span>
+                <span>Lấy Lịch sử Lệnh SOL</span>
               </button>
 
               <button
@@ -724,7 +804,7 @@ export const BingXIntegration: React.FC<BingXIntegrationProps> = ({
                 disabled={syncingOrders || !config.isConnected}
                 className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-50 text-slate-200 font-bold rounded-xl text-xs shadow transition-all cursor-pointer flex items-center gap-2"
               >
-                <span>Đồng Bộ Lệnh ETH-USDT</span>
+                <span>Lấy Lịch sử Lệnh ETH</span>
               </button>
             </div>
 
