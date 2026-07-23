@@ -1,0 +1,6 @@
+{
+  "name": "Plan Trade & Trading Journal",
+  "description": "Hệ thống quản lý kế hoạch giao dịch, nhật ký và kiểm soát kỷ luật vốn (Scalping/Day Trading 100 USDT).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
